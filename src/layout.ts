@@ -1,8 +1,11 @@
 import type axeCore from "axe-core";
 import type { Issue } from "./audit.js";
+import type { PageHelpers } from "./page-helpers.js";
 
 /** Defined in the page by the axe-core script that the caller adds first. */
 declare const axe: typeof axeCore;
+/** Defined in the page by `installPageHelpers`. */
+declare const layoutDiff: PageHelpers;
 
 export interface LayoutReport {
   issues: Issue[];
@@ -21,60 +24,8 @@ export async function inspectLayout({ touch }: { touch: boolean }): Promise<Layo
   const issues: Issue[] = [];
   const root = document.documentElement;
 
-  const shadowHost = (element: Element) => {
-    const scope = element.getRootNode();
-    return scope instanceof ShadowRoot ? scope.host : null;
-  };
-  const parentOf = (element: Element) =>
-    element.assignedSlot ?? element.parentElement ?? shadowHost(element);
-
-  /** All elements, including those inside open shadow roots. */
-  function collect(scope: Document | ShadowRoot): Element[] {
-    return [...scope.querySelectorAll("*")].flatMap((element) =>
-      element.shadowRoot ? [element, ...collect(element.shadowRoot)] : [element],
-    );
-  }
-  const elements = collect(document);
-
-  function selectorFor(element: Element): string {
-    const host = shadowHost(element);
-    const selector = selectorWithin(element.getRootNode() as Document | ShadowRoot, element);
-    return host ? `${selectorFor(host)} >>> ${selector}` : selector;
-  }
-
-  /** Shortest readable selector, leaving out ids and class names that would need escaping. */
-  function selectorWithin(scope: Document | ShadowRoot, element: Element): string {
-    const isUnique = (selector: string) => scope.querySelectorAll(selector).length === 1;
-    const parts: string[] = [];
-    for (let node: Element | null = element; node && node !== root; node = node.parentElement) {
-      const idSelector = `#${node.id}`;
-      if (/^[a-z_][\w-]*$/i.test(node.id) && isUnique(idSelector)) return withoutMiddle([idSelector, ...parts], isUnique);
-
-      const classes = [...node.classList].filter((name) => /^[a-z_][\w-]*$/i.test(name));
-      let part = [CSS.escape(node.localName), ...classes.slice(0, 2)].join(".");
-      if (isUnique([part, ...parts].join(" > "))) return withoutMiddle([part, ...parts], isUnique);
-
-      const type = node.localName;
-      const siblings = [...(node.parentElement?.children ?? [])].filter(
-        (sibling) => sibling.localName === type,
-      );
-      if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
-      parts.unshift(part);
-      if (isUnique(parts.join(" > "))) return withoutMiddle(parts, isUnique);
-    }
-    return withoutMiddle(parts, isUnique);
-  }
-
-  /** Deeply nested elements get long paths, so leave out the steps that are not needed. */
-  function withoutMiddle(parts: string[], isUnique: (selector: string) => boolean): string {
-    // Each step holds its own combinator: a space once the step before it is gone.
-    let steps = parts.map((part, index) => (index ? ` > ${part}` : part));
-    for (let index = steps.length - 2; index > 0; index--) {
-      const shorter = steps.toSpliced(index, 2, steps[index + 1]!.replace(/^ > /, " "));
-      if (isUnique(shorter.join(""))) steps = shorter;
-    }
-    return steps.join("");
-  }
+  const { parentOf, selectorFor } = layoutDiff;
+  const elements = layoutDiff.elements();
 
   function nameSome(elements: Element[], describe = selectorFor): string {
     const names: string[] = [];

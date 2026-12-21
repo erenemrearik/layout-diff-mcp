@@ -17,10 +17,7 @@ const context = setUp({
 const { audit, protocolErrors } = context;
 
 test("a clean page gives a one-line result", async () => {
-  assert.deepEqual(await audit("/clean"), {
-    isError: false,
-    text: '{"status":"clean","issues":0}',
-  });
+  assert.equal((await audit("/clean")).text, '{"status":"clean","issues":0}');
 });
 
 test("reports each problem once, critical first, with its viewports", async () => {

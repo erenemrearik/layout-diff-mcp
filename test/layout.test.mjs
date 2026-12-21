@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { setUp } from "./helpers.mjs";
 
 const page = (body, css = "") =>
@@ -49,78 +49,81 @@ async function issuesOn(path, viewports = ["mobile:390x844"]) {
   return (JSON.parse(text).issues || []).map((issue) => `${issue.type}: ${issue.detail}`);
 }
 
-test("names the outermost box that is wider than the screen", async () => {
-  assert.deepEqual(await issuesOn("/wide-box"), [
-    "horizontal-overflow: page is 210px wider than the screen: section.hero (+210px)",
-  ]);
-  assert.deepEqual(await issuesOn("/wide-box", ["desktop:1440x900"]), []);
-});
+// The tests use pages of their own, so they can share the server at the same time.
+describe("layout checks", { concurrency: 4 }, () => {
+  test("names the outermost box that is wider than the screen", async () => {
+    assert.deepEqual(await issuesOn("/wide-box"), [
+      "horizontal-overflow: page is 210px wider than the screen: section.hero (+210px)",
+    ]);
+    assert.deepEqual(await issuesOn("/wide-box", ["desktop:1440x900"]), []);
+  });
 
-test("names the element whose text sticks out", async () => {
-  const [issue, ...rest] = await issuesOn("/long-word");
-  assert.match(issue, /^horizontal-overflow: page is \d+px wider than the screen: p\.intro \(\+\d+px\)$/);
-  assert.deepEqual(rest, []);
-});
+  test("names the element whose text sticks out", async () => {
+    const [issue, ...rest] = await issuesOn("/long-word");
+    assert.match(issue, /^horizontal-overflow: page is \d+px wider than the screen: p\.intro \(\+\d+px\)$/);
+    assert.deepEqual(rest, []);
+  });
 
-test("accepts scrollable areas and pages that clip their overflow", async () => {
-  assert.deepEqual(await issuesOn("/carousel"), []);
-  assert.deepEqual(await issuesOn("/clipped"), []);
-});
+  test("accepts scrollable areas and pages that clip their overflow", async () => {
+    assert.deepEqual(await issuesOn("/carousel"), []);
+    assert.deepEqual(await issuesOn("/clipped"), []);
+  });
 
-test("reports a broken image once, and only images without an alt attribute", async () => {
-  assert.deepEqual(await issuesOn("/images"), [
-    `broken-image: img:nth-of-type(1) ${context.origin}/gone.png`,
-    "accessibility: 1x Images must have alternative text: img.plain",
-  ]);
-});
+  test("reports a broken image once, and only images without an alt attribute", async () => {
+    assert.deepEqual(await issuesOn("/images"), [
+      `broken-image: img:nth-of-type(1) ${context.origin}/gone.png`,
+      "accessibility: 1x Images must have alternative text: img.plain",
+    ]);
+  });
 
-test("finds only controls that have no accessible name", async () => {
-  assert.deepEqual(await issuesOn("/names"), [
-    "accessibility: 1x Buttons must have discernible text: button.icon",
-  ]);
-});
+  test("finds only controls that have no accessible name", async () => {
+    assert.deepEqual(await issuesOn("/names"), [
+      "accessibility: 1x Buttons must have discernible text: button.icon",
+    ]);
+  });
 
-test("separates crowded small targets from merely small ones", async () => {
-  assert.deepEqual(await issuesOn("/crowded"), [
-    "accessibility: 2x All touch targets must be 24px large, or leave sufficient space: button.a, button.b",
-  ]);
-  assert.deepEqual(await issuesOn("/spaced"), [
-    "tap-target: 1 under the recommended 44px: button.a (16x16)",
-  ]);
-});
+  test("separates crowded small targets from merely small ones", async () => {
+    assert.deepEqual(await issuesOn("/crowded"), [
+      "accessibility: 2x All touch targets must be 24px large, or leave sufficient space: button.a, button.b",
+    ]);
+    assert.deepEqual(await issuesOn("/spaced"), [
+      "tap-target: 1 under the recommended 44px: button.a (16x16)",
+    ]);
+  });
 
-test("checks tap targets only on narrow screens", async () => {
-  assert.deepEqual(await issuesOn("/crowded", ["desktop:1440x900"]), []);
-});
+  test("checks tap targets only on narrow screens", async () => {
+    assert.deepEqual(await issuesOn("/crowded", ["desktop:1440x900"]), []);
+  });
 
-test("skips links in sentences, native checkboxes and hidden skip links", async () => {
-  assert.deepEqual(await issuesOn("/exempt"), []);
-});
+  test("skips links in sentences, native checkboxes and hidden skip links", async () => {
+    assert.deepEqual(await issuesOn("/exempt"), []);
+  });
 
-test("builds selectors without names that need escaping", async () => {
-  assert.deepEqual(await issuesOn("/utility-classes"), [
-    "horizontal-overflow: page is 510px wider than the screen: div.card.wide (+510px)",
-  ]);
-});
+  test("builds selectors without names that need escaping", async () => {
+    assert.deepEqual(await issuesOn("/utility-classes"), [
+      "horizontal-overflow: page is 510px wider than the screen: div.card.wide (+510px)",
+    ]);
+  });
 
-test("looks inside shadow roots", async () => {
-  const issues = await issuesOn("/shadow", ["tablet:600x800"]);
-  assert.match(issues[0], /^horizontal-overflow: .*my-card >>> div\.wide \(\+100px\)$/);
-  assert.ok(issues.includes("accessibility: 1x Buttons must have discernible text: my-card >>> button.x"));
-});
+  test("looks inside shadow roots", async () => {
+    const issues = await issuesOn("/shadow", ["tablet:600x800"]);
+    assert.match(issues[0], /^horizontal-overflow: .*my-card >>> div\.wide \(\+100px\)$/);
+    assert.ok(issues.includes("accessibility: 1x Buttons must have discernible text: my-card >>> button.x"));
+  });
 
-test("finds unlabelled fields and faint text", async () => {
-  const issues = (await issuesOn("/form")).toSorted();
-  assert.match(issues[0], /^accessibility: 1x Elements must meet .*contrast.*: p$/);
-  assert.match(issues[1], /^accessibility: 1x Form elements must have labels: input\.name$/);
-});
+  test("finds unlabelled fields and faint text", async () => {
+    const issues = (await issuesOn("/form")).toSorted();
+    assert.match(issues[0], /^accessibility: 1x Elements must meet .*contrast.*: p$/);
+    assert.match(issues[1], /^accessibility: 1x Form elements must have labels: input\.name$/);
+  });
 
-test("shortens the path to a deeply nested element", async () => {
-  assert.deepEqual(await issuesOn("/nested"), [
-    "accessibility: 1x Images must have alternative text: table.b img",
-  ]);
-});
+  test("shortens the path to a deeply nested element", async () => {
+    assert.deepEqual(await issuesOn("/nested"), [
+      "accessibility: 1x Images must have alternative text: table.b img",
+    ]);
+  });
 
-test("audits the page that a client-side redirect leads to", async () => {
-  assert.equal((await issuesOn("/redirect")).length, 1);
+  test("audits the page that a client-side redirect leads to", async () => {
+    assert.equal((await issuesOn("/redirect")).length, 1);
+  });
 });

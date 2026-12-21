@@ -11,6 +11,8 @@ export interface Viewport {
   height: number;
 }
 
+export const DEFAULT_VIEWPORTS = ["mobile:390x844", "desktop:1440x900"];
+
 export function parseViewport(value: string): Viewport {
   const match = /^([\w-]+):(\d+)x(\d+)$/.exec(value);
   if (!match) throw new Error(`Invalid viewport "${value}", expected name:WIDTHxHEIGHT`);

@@ -51,7 +51,7 @@ export function setUp(routes) {
 
   context.call = async (name, options) => {
     const result = await client.callTool({ name, arguments: options });
-    return { isError: result.isError ?? false, text: result.content[0].text };
+    return { isError: result.isError ?? false, text: result.content[0].text, content: result.content };
   };
   context.audit = (target, options = {}) => {
     const url = target.startsWith("/") ? context.origin + target : target;

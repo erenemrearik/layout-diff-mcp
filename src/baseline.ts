@@ -1,100 +1,16 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { errors, type Page } from "playwright";
-import { withContext } from "./browser.js";
-import { openPage, type Viewport, type WaitFor } from "./page.js";
-
-/** Stops pages that load more content on every scroll. */
-const MAX_SCROLL_STEPS = 30;
-const IMAGE_TIMEOUT_MS = 5_000;
-const SCREENSHOT_TIMEOUT_MS = 20_000;
+import { capturePage, type CaptureOptions, type Screenshot } from "./capture.js";
+import type { Viewport } from "./page.js";
 
 /** What a later comparison needs to take the same screenshot again. */
-export interface BaselineInfo {
-  url: string;
-  viewport: Viewport;
-  waitFor: WaitFor;
-  mask: string[];
+export interface BaselineInfo extends Required<CaptureOptions> {
   browser: string;
   savedAt: string;
 }
 
-export interface CaptureOptions {
-  url: string;
-  viewport: Viewport;
-  waitFor: WaitFor;
-  mask: string[];
-}
-
-/**
- * Full-page screenshots skip images that only load once they are scrolled into view. Playwright's
- * networkidle cannot wait for them, because it counts as reached after the first load.
- */
-async function loadLazyImages(page: Page): Promise<void> {
-  await page.evaluate(
-    async ({ maxSteps, timeout }) => {
-      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-      let reached = innerHeight;
-      for (let step = 1; step <= maxSteps && reached < document.documentElement.scrollHeight; step++) {
-        scrollTo({ top: step * innerHeight, behavior: "instant" });
-        await pause(50);
-        reached = scrollY + innerHeight;
-      }
-      scrollTo({ top: 0, behavior: "instant" });
-      const pending = [...document.images].filter(
-        (image) => !image.complete && image.getBoundingClientRect().top < reached,
-      );
-      const loaded = pending.map(
-        (image) =>
-          new Promise((resolve) => {
-            image.addEventListener("load", resolve);
-            image.addEventListener("error", resolve);
-          }),
-      );
-      await Promise.race([Promise.all(loaded), pause(timeout)]);
-    },
-    { maxSteps: MAX_SCROLL_STEPS, timeout: IMAGE_TIMEOUT_MS },
-  );
-}
-
-/** Takes a full-page PNG under fixed conditions, so that two of the same page are comparable. */
-export async function capturePage(
-  options: CaptureOptions,
-): Promise<{ image: Buffer; browser: string }> {
-  const { url, viewport, waitFor, mask } = options;
-  const { width, height } = viewport;
-  return withContext(
-    { viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: "reduce" },
-    async (context) => {
-      const page = await context.newPage();
-      const response = await openPage(page, url, waitFor);
-      // An error page would make a baseline that every later comparison is wrong about.
-      if (response && response.status() >= 400) {
-        throw new Error(`${url} answered with status ${response.status()}`);
-      }
-      await loadLazyImages(page);
-      const screenshot = page.screenshot({
-        fullPage: true,
-        timeout: SCREENSHOT_TIMEOUT_MS,
-        animations: "disabled",
-        caret: "hide",
-        scale: "css",
-        mask: mask.map((selector) => page.locator(selector)),
-      });
-      const image = await screenshot.catch((error: unknown) => {
-        // Seen on very long pages with a lot of content, where waiting longer does not help.
-        if (!(error instanceof errors.TimeoutError)) throw error;
-        throw new Error(`Chromium could not take a full-page screenshot of ${url}; the page may be too long`);
-      });
-      return { image, browser: `chromium ${context.browser()?.version() ?? "unknown"}` };
-    },
-  );
-}
-
-export function baselinePath(name: string, viewport: Viewport): string {
-  return path.resolve(".layout-diff", "baselines", name, `${viewport.name}.png`);
-}
+const baselineFolder = (name: string) => path.resolve(".layout-diff", "baselines", name);
 
 export interface SaveOptions extends Omit<CaptureOptions, "viewport"> {
   name: string;
@@ -104,7 +20,10 @@ export interface SaveOptions extends Omit<CaptureOptions, "viewport"> {
 
 export async function saveBaseline(options: SaveOptions): Promise<string> {
   const { name, viewports, overwrite, ...capture } = options;
-  const targets = viewports.map((viewport) => ({ viewport, file: baselinePath(name, viewport) }));
+  const targets = viewports.map((viewport) => ({
+    viewport,
+    file: path.join(baselineFolder(name), `${viewport.name}.png`),
+  }));
   const existing = targets.filter(({ file }) => existsSync(file));
   if (existing.length && !overwrite) {
     const names = existing.map(({ viewport }) => viewport.name).join(", ");
@@ -117,14 +36,43 @@ export async function saveBaseline(options: SaveOptions): Promise<string> {
   const captures = await Promise.all(
     targets.map(async (target) => ({
       ...target,
-      ...(await capturePage({ ...capture, viewport: target.viewport })),
+      ...(await capturePage<Screenshot>(
+        { ...capture, viewport: target.viewport },
+        async (screenshot) => screenshot,
+      )),
     })),
   );
-  for (const { file, image, viewport, browser } of captures) {
-    const info: BaselineInfo = { ...capture, viewport, browser, savedAt: new Date().toISOString() };
+  for (const { file, image, viewport, browser, method } of captures) {
+    const savedAt = new Date().toISOString();
+    const info: BaselineInfo = { ...capture, viewport, method, browser, savedAt };
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, image);
     await writeFile(file.replace(/\.png$/, ".json"), `${JSON.stringify(info, null, 2)}\n`);
   }
   return JSON.stringify({ status: "saved", name, files: targets.map(({ file }) => file) });
+}
+
+/** Loads all screen sizes of a baseline, or only those with the names of `viewports`. */
+export async function loadBaselines(
+  name: string,
+  viewports?: Viewport[],
+): Promise<{ image: Buffer; info: BaselineInfo }[]> {
+  const folder = baselineFolder(name);
+  const files = await readdir(folder).catch(() => [] as string[]);
+  const saved = files.filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -5));
+  if (saved.length === 0) {
+    throw new Error(`no baseline "${name}" in ${path.dirname(folder)}; save one with save_baseline first`);
+  }
+  const wanted = viewports?.map((viewport) => viewport.name) ?? saved;
+  const missing = wanted.filter((viewport) => !saved.includes(viewport));
+  if (missing.length) {
+    throw new Error(`baseline "${name}" has no ${missing.join(", ")}, only ${saved.join(", ")}`);
+  }
+  const loaded = await Promise.all(
+    wanted.map(async (viewport) => ({
+      image: await readFile(path.join(folder, `${viewport}.png`)),
+      info: JSON.parse(await readFile(path.join(folder, `${viewport}.json`), "utf8")) as BaselineInfo,
+    })),
+  );
+  return loaded.sort((a, b) => a.info.viewport.width - b.info.viewport.width);
 }

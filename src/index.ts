@@ -3,11 +3,13 @@ import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import sharp from "sharp";
 import { z } from "zod";
 import { auditUi } from "./audit.js";
 import { saveBaseline } from "./baseline.js";
 import { closeBrowser } from "./browser.js";
-import { parseViewport } from "./page.js";
+import { visualDiff } from "./diff.js";
+import { DEFAULT_VIEWPORTS, parseViewport } from "./page.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 
@@ -17,20 +19,33 @@ const url = z
   .string()
   .regex(/^https?:\/\//i, "must be an http(s) URL")
   .describe("Page address, e.g. http://localhost:3000");
-const viewports = z
+const viewportList = z
   .array(z.string().regex(/^[\w-]+:[1-9]\d{1,3}x[1-9]\d{1,3}$/, "expected name:WIDTHxHEIGHT"))
   .min(1)
-  .max(4)
-  .default(["mobile:390x844", "desktop:1440x900"])
+  .max(4);
+const viewports = viewportList
+  .default(DEFAULT_VIEWPORTS)
   .describe("Screen sizes as name:WIDTHxHEIGHT");
+const baselineName = z
+  .string()
+  .max(64)
+  .regex(/^[\w-]+$/, "use only letters, digits, - and _");
+const mask = z
+  .array(z.string().min(1))
+  .default([])
+  .describe("CSS selectors to cover because their content always changes, e.g. dates or ads");
 const waitFor = z
   .enum(["networkidle", "load"])
   .default("networkidle")
   .describe("networkidle waits up to 5 s after load for late activity");
 
-async function respond(tool: string, run: () => Promise<string>): Promise<CallToolResult> {
+async function respond(
+  tool: string,
+  run: () => Promise<string | CallToolResult["content"]>,
+): Promise<CallToolResult> {
   try {
-    return { content: [{ type: "text", text: await run() }] };
+    const result = await run();
+    return { content: typeof result === "string" ? [{ type: "text", text: result }] : result };
   } catch (error) {
     // Playwright appends a multi-line call log that only costs tokens.
     const message = (error instanceof Error ? error.message : String(error)).split("\n")[0];
@@ -62,17 +77,10 @@ server.registerTool(
       "the result can be compared with them afterwards.",
     inputSchema: {
       url,
-      name: z
-        .string()
-        .max(64)
-        .regex(/^[\w-]+$/, "use only letters, digits, - and _")
-        .describe("Name of the baseline, e.g. pricing-page"),
+      name: baselineName.describe("Name of the baseline, e.g. pricing-page"),
       viewports,
       waitFor,
-      mask: z
-        .array(z.string().min(1))
-        .default([])
-        .describe("CSS selectors to cover because their content always changes, e.g. dates or ads"),
+      mask,
       overwrite: z.boolean().default(false).describe("Replace an existing baseline of this name"),
     },
     annotations: { readOnlyHint: false, destructiveHint: true },
@@ -81,6 +89,54 @@ server.registerTool(
     respond("save_baseline", () =>
       saveBaseline({ ...input, viewports: input.viewports.map(parseViewport) }),
     ),
+);
+
+server.registerTool(
+  "visual_diff",
+  {
+    description:
+      "Compare how a page looks now with a saved baseline, another address or a design image. " +
+      "Reports the elements that changed, how far the content below them moved, and the path of " +
+      "an image with the changes in red. Pass exactly one of baseline, referenceUrl or referenceImage.",
+    inputSchema: {
+      url: url.optional().describe("Page to check; defaults to the address of the baseline"),
+      baseline: baselineName.optional().describe("Name used with save_baseline"),
+      referenceUrl: url.optional().describe("Address of the version to compare with, e.g. staging"),
+      referenceImage: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Path of a design image; needs exactly one viewport and is scaled to its width"),
+      viewports: viewportList
+        .optional()
+        .describe("Screen sizes as name:WIDTHxHEIGHT; defaults to all sizes of the baseline"),
+      waitFor,
+      threshold: z
+        .number()
+        .min(0)
+        .max(1)
+        .default(0.1)
+        .describe("Colour difference to ignore, from 0 (none) to 1"),
+      selector: z.string().min(1).optional().describe("Compare only this element"),
+      mask,
+      includeImage: z.boolean().default(false).describe("Also return the image, which costs tokens"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  ({ includeImage, ...input }) =>
+    respond("visual_diff", async () => {
+      const { text, images } = await visualDiff({
+        ...input,
+        viewports: input.viewports?.map(parseViewport),
+      });
+      if (!includeImage) return text;
+      const attached = images.map(async (file) => {
+        const small = sharp(file).resize({ width: 1200, height: 1600, fit: "inside", withoutEnlargement: true });
+        const data = (await small.png().toBuffer()).toString("base64");
+        return { type: "image" as const, data, mimeType: "image/png" };
+      });
+      return [{ type: "text", text }, ...(await Promise.all(attached))];
+    }),
 );
 
 let stopping = false;

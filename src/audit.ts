@@ -3,6 +3,7 @@ import type { Page } from "playwright";
 import { withContext } from "./browser.js";
 import { inspectLayout, type LayoutReport } from "./layout.js";
 import { NAVIGATION_TIMEOUT_MS, openPage, type Viewport, type WaitFor } from "./page.js";
+import { installPageHelpers } from "./page-helpers.js";
 
 const MAX_ISSUES = 20;
 const MAX_DETAIL_LENGTH = 200;
@@ -77,6 +78,7 @@ function collectIssues(page: Page): PageIssue[] {
 async function inspect(page: Page, touch: boolean): Promise<LayoutReport> {
   const run = async () => {
     await page.evaluate(axe.source);
+    await page.evaluate(installPageHelpers);
     return page.evaluate(inspectLayout, { touch });
   };
   try {
