@@ -1,55 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
-import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { test } from "node:test";
+import { serverPath, setUp } from "./helpers.mjs";
 
-const serverPath = fileURLToPath(new URL("../dist/index.js", import.meta.url));
-
-const pages = {
+const context = setUp({
+  "/boom": { status: 500 },
   "/clean": "<h1>Fine</h1>",
-  "/broken": `<img src="/missing.png"><script src="/missing.js"></script>
+  "/broken": `<img src="/missing.png" alt=""><script src="/missing.js"></script>
     <script>console.error("bad\\nprop"); fetch("/boom"); throw new Error("kaput")</script>`,
   "/late": `<script>setTimeout(() => console.error("late"), 200)</script>`,
   "/noisy": `<script>for (let i = 0; i < 40; i++) console.error("error " + i);
     throw new Error("the critical one")</script>`,
   "/mobile-only": `<script>if (innerWidth < 500) console.error("narrow")</script>`,
-};
-
-let site;
-let origin;
-let client;
-const protocolErrors = [];
-
-before(async () => {
-  site = createServer((request, response) => {
-    const page = pages[request.url];
-    response.statusCode = page ? 200 : request.url === "/boom" ? 500 : 404;
-    response.setHeader("content-type", "text/html");
-    response.end(page ?? "");
-  }).listen(0, "127.0.0.1");
-  await once(site, "listening");
-  origin = `http://127.0.0.1:${site.address().port}`;
-
-  client = new Client({ name: "test", version: "0" });
-  client.onerror = (error) => protocolErrors.push(error);
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [serverPath] }));
 });
-
-after(async () => {
-  await client?.close();
-  site?.closeAllConnections();
-  site?.close();
-});
-
-async function audit(path, options = {}) {
-  const url = path.startsWith("/") ? origin + path : path;
-  const result = await client.callTool({ name: "audit_ui", arguments: { url, ...options } });
-  return { isError: result.isError ?? false, text: result.content[0].text };
-}
+const { audit, protocolErrors } = context;
 
 test("a clean page gives a one-line result", async () => {
   assert.deepEqual(await audit("/clean"), {
@@ -65,15 +30,15 @@ test("reports each problem once, critical first, with its viewports", async () =
     found.toSorted(),
     [
       "critical page-error kaput",
-      `critical http-error 404 GET ${origin}/missing.js`,
-      `critical http-error 500 GET ${origin}/boom`,
+      `critical http-error 404 GET ${context.origin}/missing.js`,
+      `critical http-error 500 GET ${context.origin}/boom`,
       "warning console-error bad prop",
-      `warning http-error 404 GET ${origin}/missing.png`,
+      `critical broken-image img ${context.origin}/missing.png`,
     ].toSorted(),
   );
   assert.deepEqual(
     report.issues.map((issue) => issue.severity),
-    ["critical", "critical", "critical", "warning", "warning"],
+    ["critical", "critical", "critical", "critical", "warning"],
   );
   for (const issue of report.issues) assert.deepEqual(issue.viewports, ["mobile", "desktop"]);
 });
@@ -117,7 +82,7 @@ test("exits when the client closes stdin", { timeout: 20_000 }, async () => {
   });
   await once(child.stdout, "data");
   send({ method: "notifications/initialized" });
-  send({ id: 2, method: "tools/call", params: { name: "audit_ui", arguments: { url: `${origin}/clean` } } });
+  send({ id: 2, method: "tools/call", params: { name: "audit_ui", arguments: { url: `${context.origin}/clean` } } });
   await once(child.stdout, "data");
   child.stdin.end();
   const [code] = await once(child, "exit");

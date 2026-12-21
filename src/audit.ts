@@ -1,10 +1,13 @@
 import type { Page } from "playwright";
 import { withContext } from "./browser.js";
+import { inspectLayout, type LayoutReport } from "./layout.js";
 
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const NETWORK_IDLE_TIMEOUT_MS = 5_000;
 const MAX_ISSUES = 20;
 const MAX_DETAIL_LENGTH = 200;
+/** Narrower screens are treated as touch devices. */
+const TOUCH_MAX_WIDTH = 768;
 
 /** A page cannot work without these, so a failure to load one is critical. */
 const ESSENTIAL_RESOURCES = new Set(["document", "script", "stylesheet"]);
@@ -17,10 +20,24 @@ export interface Viewport {
   height: number;
 }
 
-interface Issue {
+export interface Issue {
   severity: "critical" | "warning";
-  type: "page-error" | "console-error" | "http-error" | "request-failed";
+  type:
+    | "page-error"
+    | "console-error"
+    | "http-error"
+    | "request-failed"
+    | "horizontal-overflow"
+    | "broken-image"
+    | "missing-alt"
+    | "unlabelled-control"
+    | "tap-target";
   detail: string;
+}
+
+interface PageIssue extends Issue {
+  /** The request that failed, if the issue is about one. */
+  url?: string;
 }
 
 interface ReportedIssue extends Issue {
@@ -38,10 +55,10 @@ function shorten(text: string): string {
   return line.length > MAX_DETAIL_LENGTH ? `${line.slice(0, MAX_DETAIL_LENGTH - 1)}…` : line;
 }
 
-function collectIssues(page: Page): Issue[] {
-  const issues: Issue[] = [];
-  const add = (severity: Issue["severity"], type: Issue["type"], detail: string) =>
-    issues.push({ severity, type, detail: shorten(detail) });
+function collectIssues(page: Page): PageIssue[] {
+  const issues: PageIssue[] = [];
+  const add = (severity: Issue["severity"], type: Issue["type"], detail: string, url?: string) =>
+    issues.push({ severity, type, detail, url });
   const severityOf = (resourceType: string) =>
     ESSENTIAL_RESOURCES.has(resourceType) ? "critical" : "warning";
 
@@ -60,15 +77,27 @@ function collectIssues(page: Page): Issue[] {
       status >= 500 ? "critical" : severityOf(request.resourceType()),
       "http-error",
       `${status} ${request.method()} ${response.url()}`,
+      response.url(),
     );
   });
   page.on("requestfailed", (request) => {
     const reason = request.failure()?.errorText ?? "failed";
     // Pages cancel their own requests in normal use.
     if (reason === "net::ERR_ABORTED") return;
-    add(severityOf(request.resourceType()), "request-failed", `${reason} ${request.url()}`);
+    add(severityOf(request.resourceType()), "request-failed", `${reason} ${request.url()}`, request.url());
   });
   return issues;
+}
+
+async function inspect(page: Page, touch: boolean): Promise<LayoutReport> {
+  try {
+    return await page.evaluate(inspectLayout, { touch });
+  } catch (error) {
+    // A client-side redirect replaces the page while it is being inspected.
+    if (!(error instanceof Error) || !error.message.includes("context was destroyed")) throw error;
+    await page.waitForLoadState("load", { timeout: NAVIGATION_TIMEOUT_MS });
+    return page.evaluate(inspectLayout, { touch });
+  }
 }
 
 async function auditViewport(url: string, viewport: Viewport, waitFor: WaitFor): Promise<Issue[]> {
@@ -83,7 +112,12 @@ async function auditViewport(url: string, viewport: Viewport, waitFor: WaitFor):
         .waitForLoadState("networkidle", { timeout: NETWORK_IDLE_TIMEOUT_MS })
         .catch(() => undefined);
     }
-    return [...issues];
+    const layout = await inspect(page, width < TOUCH_MAX_WIDTH);
+    const brokenImages = new Set(layout.brokenImageUrls);
+    return [
+      ...issues.filter((issue) => !issue.url || !brokenImages.has(issue.url)),
+      ...layout.issues,
+    ].map(({ severity, type, detail }) => ({ severity, type, detail: shorten(detail) }));
   });
 }
 

@@ -14,8 +14,9 @@ server.registerTool(
   "audit_ui",
   {
     description:
-      "Open a page at one or more screen sizes and report JavaScript errors, console errors " +
-      "and failed requests as compact JSON, worst first.",
+      "Open a page at one or more screen sizes and report what is broken as compact JSON, worst " +
+      "first: horizontal overflow and its cause, broken images, JavaScript and console errors, " +
+      "failed requests, small tap targets, missing alt text and unlabelled buttons.",
     inputSchema: {
       url: z
         .string()
