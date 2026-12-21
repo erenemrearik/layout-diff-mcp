@@ -16,6 +16,8 @@ agy --mode auto --model gemini-4-neon-high --print-timeout 8m -p "<task>" </dev/
 - It starts without this conversation and does not read `CLAUDE.md`, only `AGENTS.md`. Put the
   goal, the output file and the length limit in the prompt, and say to change nothing else.
 - Independent tasks can run in parallel if they write to different files.
+- Give each task one question. A broad one can reach the time limit, and then `agy` exits with
+  code 3 and may leave no file, so check the exit code and that the file exists.
 - Before relying on a result, open the sources behind the claims that matter and check that
   only the expected file changed. Its drafts are input, not verified facts.
 - Leave out `--dangerously-skip-permissions`: these tasks read untrusted web pages, and
