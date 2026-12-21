@@ -11,7 +11,7 @@ import { parseViewport } from "./page.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 
-const server = new McpServer({ name: "pixelguard-mcp", version });
+const server = new McpServer({ name: "layout-diff-mcp", version });
 
 const url = z
   .string()

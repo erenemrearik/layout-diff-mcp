@@ -1,10 +1,10 @@
 {
-  "name": "pixelguard-mcp",
+  "name": "layout-diff-mcp",
   "version": "0.1.0",
   "description": "Local MCP server that tells coding agents what is visually broken on a page, in few tokens.",
   "type": "module",
   "bin": {
-    "pixelguard-mcp": "dist/index.js"
+    "layout-diff-mcp": "dist/index.js"
   },
   "files": [
     "dist"

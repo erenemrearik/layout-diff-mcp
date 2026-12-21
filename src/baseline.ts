@@ -93,7 +93,7 @@ export async function capturePage(
 }
 
 export function baselinePath(name: string, viewport: Viewport): string {
-  return path.resolve(".pixelguard", "baselines", name, `${viewport.name}.png`);
+  return path.resolve(".layout-diff", "baselines", name, `${viewport.name}.png`);
 }
 
 export interface SaveOptions extends Omit<CaptureOptions, "viewport"> {

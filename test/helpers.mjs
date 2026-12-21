@@ -30,7 +30,7 @@ export function setUp(routes) {
     await once(site, "listening");
     context.origin = `http://127.0.0.1:${site.address().port}`;
 
-    context.directory = mkdtempSync(path.join(tmpdir(), "pixelguard-test-"));
+    context.directory = mkdtempSync(path.join(tmpdir(), "layout-diff-test-"));
     client = new Client({ name: "test", version: "0" });
     client.onerror = (error) => context.protocolErrors.push(error);
     await client.connect(

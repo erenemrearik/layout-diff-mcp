@@ -29,7 +29,7 @@ const save = (route, name, options = {}) =>
     ...options,
   });
 const file = (name, extension = "png") =>
-  path.join(context.directory, ".pixelguard", "baselines", name, `mobile.${extension}`);
+  path.join(context.directory, ".layout-diff", "baselines", name, `mobile.${extension}`);
 const size = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
 
 test("saves a full-page PNG per viewport with what is needed to repeat it", async () => {
