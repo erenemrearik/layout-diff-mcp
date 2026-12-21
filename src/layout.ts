@@ -1,4 +1,8 @@
+import type axeCore from "axe-core";
 import type { Issue } from "./audit.js";
+
+/** Defined in the page by the axe-core script that the caller adds first. */
+declare const axe: typeof axeCore;
 
 export interface LayoutReport {
   issues: Issue[];
@@ -10,25 +14,45 @@ export interface LayoutReport {
  * Runs inside the page through `page.evaluate`, so it can only use its arguments and browser
  * APIs, not anything imported or declared outside the function.
  */
-export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
+export async function inspectLayout({ touch }: { touch: boolean }): Promise<LayoutReport> {
   const MAX_NAMED = 3;
   // Keeps the whole list within the length limit that the caller applies to a detail.
   const MAX_NAMES_LENGTH = 130;
   const issues: Issue[] = [];
   const root = document.documentElement;
 
-  const isUnique = (selector: string) => document.querySelectorAll(selector).length === 1;
+  const shadowHost = (element: Element) => {
+    const scope = element.getRootNode();
+    return scope instanceof ShadowRoot ? scope.host : null;
+  };
+  const parentOf = (element: Element) =>
+    element.assignedSlot ?? element.parentElement ?? shadowHost(element);
 
-  /** Shortest readable selector, leaving out class names that would need escaping. */
+  /** All elements, including those inside open shadow roots. */
+  function collect(scope: Document | ShadowRoot): Element[] {
+    return [...scope.querySelectorAll("*")].flatMap((element) =>
+      element.shadowRoot ? [element, ...collect(element.shadowRoot)] : [element],
+    );
+  }
+  const elements = collect(document);
+
   function selectorFor(element: Element): string {
+    const host = shadowHost(element);
+    const selector = selectorWithin(element.getRootNode() as Document | ShadowRoot, element);
+    return host ? `${selectorFor(host)} >>> ${selector}` : selector;
+  }
+
+  /** Shortest readable selector, leaving out ids and class names that would need escaping. */
+  function selectorWithin(scope: Document | ShadowRoot, element: Element): string {
+    const isUnique = (selector: string) => scope.querySelectorAll(selector).length === 1;
     const parts: string[] = [];
     for (let node: Element | null = element; node && node !== root; node = node.parentElement) {
-      const idSelector = `#${CSS.escape(node.id)}`;
-      if (node.id && isUnique(idSelector)) return withoutMiddle([idSelector, ...parts]);
+      const idSelector = `#${node.id}`;
+      if (/^[a-z_][\w-]*$/i.test(node.id) && isUnique(idSelector)) return withoutMiddle([idSelector, ...parts], isUnique);
 
       const classes = [...node.classList].filter((name) => /^[a-z_][\w-]*$/i.test(name));
       let part = [CSS.escape(node.localName), ...classes.slice(0, 2)].join(".");
-      if (isUnique([part, ...parts].join(" > "))) return withoutMiddle([part, ...parts]);
+      if (isUnique([part, ...parts].join(" > "))) return withoutMiddle([part, ...parts], isUnique);
 
       const type = node.localName;
       const siblings = [...(node.parentElement?.children ?? [])].filter(
@@ -36,13 +60,13 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
       );
       if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
       parts.unshift(part);
-      if (isUnique(parts.join(" > "))) return withoutMiddle(parts);
+      if (isUnique(parts.join(" > "))) return withoutMiddle(parts, isUnique);
     }
-    return withoutMiddle(parts);
+    return withoutMiddle(parts, isUnique);
   }
 
   /** Deeply nested elements get long paths, so leave out the steps that are not needed. */
-  function withoutMiddle(parts: string[]): string {
+  function withoutMiddle(parts: string[], isUnique: (selector: string) => boolean): string {
     // Each step holds its own combinator: a space once the step before it is gone.
     let steps = parts.map((part, index) => (index ? ` > ${part}` : part));
     for (let index = steps.length - 2; index > 0; index--) {
@@ -75,13 +99,13 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
     if (extra <= 1 || cannotScroll) return;
 
     const isContained = (element: Element) => {
-      for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+      for (let node = parentOf(element); node && node !== document.body; node = parentOf(node)) {
         if (getComputedStyle(node).overflowX !== "visible") return true;
       }
       return false;
     };
-    const candidates = [...document.body.querySelectorAll("*")].filter(
-      (element) => isVisible(element) && !isContained(element),
+    const candidates = elements.filter(
+      (element) => document.body !== element && root !== element && isVisible(element) && !isContained(element),
     );
     const excess = (right: number) => Math.round(right + scrollX - width);
     const boxExcess = (element: Element) => excess(element.getBoundingClientRect().right);
@@ -96,7 +120,7 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
       (element) =>
         getComputedStyle(element).position !== "fixed" &&
         boxExcess(element) > 1 &&
-        !(element.parentElement !== document.body && boxExcess(element.parentElement!) > 1),
+        !(parentOf(element) !== document.body && boxExcess(parentOf(element)!) > 1),
     );
     const wideContent = candidates.filter(
       (element) =>
@@ -119,9 +143,10 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
   }
 
   function checkImages(): string[] {
-    const images = [...document.images];
-    const broken = images.filter(
-      (image) => image.hasAttribute("src") && image.complete && image.naturalWidth === 0,
+    const broken = elements.filter(
+      (image): image is HTMLImageElement =>
+        image instanceof HTMLImageElement &&
+        image.hasAttribute("src") && image.complete && image.naturalWidth === 0,
     );
     for (const image of broken) {
       const source = image.currentSrc || image.src || "empty src";
@@ -132,60 +157,41 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
       });
     }
 
-    const withoutAlt = images.filter(
-      (image) =>
-        isVisible(image) &&
-        !image.hasAttribute("alt") &&
-        !image.hasAttribute("aria-label") &&
-        !image.hasAttribute("aria-labelledby") &&
-        !image.closest('[aria-hidden="true"], [role="presentation"], [role="none"]'),
-    );
-    if (withoutAlt.length) {
-      issues.push({
-        severity: "warning",
-        type: "missing-alt",
-        detail: `${withoutAlt.length} without alt: ${nameSome(withoutAlt)}`,
-      });
-    }
     return broken.map((image) => image.currentSrc || image.src);
   }
 
-  const controls = [
-    ...document.querySelectorAll<HTMLElement>(
-      'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"]',
-    ),
-  ].filter((element) => isVisible(element) && !element.matches(":disabled"));
-
-  function checkNames(): void {
-    const hasName = (element: HTMLElement) => {
-      const labelledBy = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/);
-      return [
-        element.textContent,
-        element.getAttribute("aria-label"),
-        element.title,
-        element instanceof HTMLInputElement ? element.value || element.alt : "",
-        ...labelledBy.map((id) => id && document.getElementById(id)?.textContent),
-        ...[...element.querySelectorAll("[alt], [aria-label], [title]")].flatMap((child) =>
-          ["alt", "aria-label", "title"].map((attribute) => child.getAttribute(attribute)),
-        ),
-      ].some((text) => text?.trim());
-    };
-    const unnamed = controls.filter(
-      (element) =>
-        element.matches('a, button, input[type="button"], input[type="image"], [role="button"], [role="link"]') &&
-        !element.closest('[aria-hidden="true"]') &&
-        !hasName(element),
-    );
-    if (unnamed.length) {
+  async function checkAccessibility(): Promise<Set<Element>> {
+    const { violations } = await axe.run(document, {
+      runOnly: [
+        "image-alt",
+        "input-image-alt",
+        "button-name",
+        "link-name",
+        "label",
+        "select-name",
+        "color-contrast",
+        ...(touch ? ["target-size"] : []),
+      ],
+      resultTypes: ["violations"],
+      elementRef: true,
+      selectors: false,
+      iframes: false,
+      // Otherwise axe downloads the page's stylesheets again.
+      preload: false,
+    });
+    for (const { help, nodes } of violations) {
       issues.push({
         severity: "warning",
-        type: "unlabelled-control",
-        detail: `${unnamed.length} without an accessible name: ${nameSome(unnamed)}`,
+        type: "accessibility",
+        detail: `${nodes.length}x ${help}: ${nameSome(nodes.map((node) => node.element!))}`,
       });
     }
+    const targetSize = violations.find((violation) => violation.id === "target-size");
+    return new Set(targetSize?.nodes.map((node) => node.element!));
   }
 
-  function checkTapTargets(): void {
+  /** The stricter 44px that touch guidelines recommend; `reported` already failed the WCAG minimum. */
+  function checkTapTargets(reported: Set<Element>): void {
     interface Target {
       element: HTMLElement;
       left: number;
@@ -211,6 +217,14 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
     // Half a pixel of tolerance for fractional layout.
     const isUnder = (target: Target, size: number) =>
       width(target) < size - 0.5 || height(target) < size - 0.5;
+    const controls = elements.filter(
+      (element): element is HTMLElement =>
+        element.matches(
+          'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"]',
+        ) &&
+        isVisible(element) &&
+        !element.matches(":disabled"),
+    );
 
     // WCAG exempts links within a sentence, because the line height sets their size.
     const isInSentence = (element: HTMLElement) => {
@@ -230,56 +244,39 @@ export function inspectLayout({ touch }: { touch: boolean }): LayoutReport {
         (getComputedStyle(element).appearance === "auto" ||
           [...(element.labels ?? [])].some((label) => !isUnder(measure(label), 24))));
 
-    const targets = controls
+    const small = controls
+      .filter((element) => !reported.has(element) && !isExempt(element))
       .map(measure)
       // Leaves out content that only screen readers get, which is 1px or off the page.
       .filter(
         (target) =>
+          isUnder(target, 44) &&
           width(target) > 1 &&
           height(target) > 1 &&
           target.right + scrollX > 0 &&
           target.bottom + scrollY > 0,
       );
-    const isSmall = (target: Target) => isUnder(target, 24);
-    const centre = (target: Target) => ({
-      x: (target.left + target.right) / 2,
-      y: (target.top + target.bottom) / 2,
+    if (!small.length) return;
+    const sizes = new Map<Element, string>(
+      small.map((target) => [
+        target.element,
+        `${Math.round(width(target))}x${Math.round(height(target))}`,
+      ]),
+    );
+    const names = nameSome(
+      [...sizes.keys()],
+      (element) => `${selectorFor(element)} (${sizes.get(element)})`,
+    );
+    issues.push({
+      severity: "warning",
+      type: "tap-target",
+      detail: `${small.length} under the recommended 44px: ${names}`,
     });
-    // WCAG 2.5.8 accepts a small target if a 24px circle around it touches no other target.
-    const isCrowded = (target: Target) => {
-      const { x, y } = centre(target);
-      return targets.some((other) => {
-        if (other === target) return false;
-        if (target.element.contains(other.element) || other.element.contains(target.element)) return false;
-        const dx = Math.max(other.left - x, 0, x - other.right);
-        const dy = Math.max(other.top - y, 0, y - other.bottom);
-        if (Math.hypot(dx, dy) < 12) return true;
-        const otherCentre = centre(other);
-        return isSmall(other) && Math.hypot(otherCentre.x - x, otherCentre.y - y) < 24;
-      });
-    };
-
-    const checked = targets.filter((target) => !isExempt(target.element));
-    const failing = checked.filter((target) => isSmall(target) && isCrowded(target));
-    const tight = checked.filter((target) => isUnder(target, 44) && !failing.includes(target));
-    const report = (found: Target[], rule: string) => {
-      if (!found.length) return;
-      const sizes = new Map(
-        found.map((target) => [
-          target.element as Element,
-          `${Math.round(width(target))}x${Math.round(height(target))}`,
-        ]),
-      );
-      const names = nameSome([...sizes.keys()], (element) => `${selectorFor(element)} (${sizes.get(element)})`);
-      issues.push({ severity: "warning", type: "tap-target", detail: `${found.length} ${rule}: ${names}` });
-    };
-    report(failing, "under 24px and too close together (WCAG AA)");
-    report(tight, "under the recommended 44px");
   }
 
   checkOverflow();
   const brokenImageUrls = checkImages();
-  checkNames();
-  if (touch) checkTapTargets();
+  const failedTargets = await checkAccessibility();
+  if (touch) checkTapTargets(failedTargets);
   return { issues, brokenImageUrls };
 }

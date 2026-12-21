@@ -29,13 +29,17 @@ const context = setUp({
     <a href="#main" style="position:absolute;left:-999px">Skip</a>
     <a href="#home"><img src="/ok.svg" alt="Home"></a>`),
   "/utility-classes": page(
-    '<div><div class="md:w-1/2 card"></div><div class="md:w-1/2 card wide"></div></div>',
+    '<div><div class="md:w-1/2 card"></div><div id="1st" class="md:w-1/2 card wide"></div></div>',
     ".card{height:10px}.wide{width:900px}",
   ),
   "/nested": page(
     `<table class="a"><tr><td><div><img src="/ok.svg" alt=""></div></td></tr></table>
      <table class="b"><tr><td><div><img src="/ok.svg"></div></td></tr></table>`,
   ),
+  "/shadow": page(`<my-card></my-card><script>
+    document.querySelector("my-card").attachShadow({ mode: "open" }).innerHTML =
+      '<style>.wide{width:700px;height:9px}</style><div class="wide"></div><button class="x"></button>'</script>`),
+  "/form": page('<input type="text" class="name"><p style="color:#ccc">faint</p>', "input{height:50px}"),
   "/redirect": `<script>location.replace("/wide-box")</script>`,
 });
 
@@ -66,19 +70,19 @@ test("accepts scrollable areas and pages that clip their overflow", async () => 
 test("reports a broken image once, and only images without an alt attribute", async () => {
   assert.deepEqual(await issuesOn("/images"), [
     `broken-image: img:nth-of-type(1) ${context.origin}/gone.png`,
-    "missing-alt: 1 without alt: img.plain",
+    "accessibility: 1x Images must have alternative text: img.plain",
   ]);
 });
 
 test("finds only controls that have no accessible name", async () => {
   assert.deepEqual(await issuesOn("/names"), [
-    "unlabelled-control: 1 without an accessible name: button.icon",
+    "accessibility: 1x Buttons must have discernible text: button.icon",
   ]);
 });
 
 test("separates crowded small targets from merely small ones", async () => {
   assert.deepEqual(await issuesOn("/crowded"), [
-    "tap-target: 2 under 24px and too close together (WCAG AA): button.a (16x16), button.b (16x16)",
+    "accessibility: 2x All touch targets must be 24px large, or leave sufficient space: button.a, button.b",
   ]);
   assert.deepEqual(await issuesOn("/spaced"), [
     "tap-target: 1 under the recommended 44px: button.a (16x16)",
@@ -93,14 +97,28 @@ test("skips links in sentences, native checkboxes and hidden skip links", async 
   assert.deepEqual(await issuesOn("/exempt"), []);
 });
 
-test("builds selectors without class names that need escaping", async () => {
+test("builds selectors without names that need escaping", async () => {
   assert.deepEqual(await issuesOn("/utility-classes"), [
     "horizontal-overflow: page is 510px wider than the screen: div.card.wide (+510px)",
   ]);
 });
 
+test("looks inside shadow roots", async () => {
+  const issues = await issuesOn("/shadow", ["tablet:600x800"]);
+  assert.match(issues[0], /^horizontal-overflow: .*my-card >>> div\.wide \(\+100px\)$/);
+  assert.ok(issues.includes("accessibility: 1x Buttons must have discernible text: my-card >>> button.x"));
+});
+
+test("finds unlabelled fields and faint text", async () => {
+  const issues = (await issuesOn("/form")).toSorted();
+  assert.match(issues[0], /^accessibility: 1x Elements must meet .*contrast.*: p$/);
+  assert.match(issues[1], /^accessibility: 1x Form elements must have labels: input\.name$/);
+});
+
 test("shortens the path to a deeply nested element", async () => {
-  assert.deepEqual(await issuesOn("/nested"), ["missing-alt: 1 without alt: table.b img"]);
+  assert.deepEqual(await issuesOn("/nested"), [
+    "accessibility: 1x Images must have alternative text: table.b img",
+  ]);
 });
 
 test("audits the page that a client-side redirect leads to", async () => {
