@@ -16,6 +16,8 @@ const page = ({ css = "", banner = "Hello", extra = "" } = {}) => `<!doctype htm
   <section class="cards"><div class="card a"></div><div class="card b"></div></section>${extra}<footer></footer>`;
 
 const routes = {
+  "/narrow": "<!doctype html><style>body{margin:0}</style><p>text</p>",
+  "/wide": '<!doctype html><style>body{margin:0}</style><p style="width:600px">text</p>',
   "/old": page(),
   "/new": page({ css: ".b{background:#a00}" }),
   "/overlay": page({
@@ -112,6 +114,15 @@ describe("visual_diff", { concurrency: 4 }, () => {
     const [result] = await changes({ baseline: "spacing" });
     assert.equal(result.changedPixels, 0);
     assert.match(result.shift, /moved 15px down, starting in section\.cards$/);
+  });
+
+  test("says how much wider the page became", async () => {
+    const { text } = await diff({
+      url: `${context.origin}/wide`,
+      referenceUrl: `${context.origin}/narrow`,
+      ...mobile,
+    });
+    assert.equal(JSON.parse(text).changed[0].widthChange, 210);
   });
 
   test("compares two addresses", async () => {

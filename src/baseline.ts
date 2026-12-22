@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { capturePage, type CaptureOptions, type Screenshot } from "./capture.js";
 import type { Viewport } from "./page.js";
+import { projectPath } from "./project.js";
 
 /** What a later comparison needs to take the same screenshot again. */
 export interface BaselineInfo extends Required<CaptureOptions> {
@@ -10,7 +11,7 @@ export interface BaselineInfo extends Required<CaptureOptions> {
   savedAt: string;
 }
 
-const baselineFolder = (name: string) => path.resolve(".layout-diff", "baselines", name);
+const baselineFolder = (name: string) => projectPath(".layout-diff", "baselines", name);
 
 export interface SaveOptions extends Omit<CaptureOptions, "viewport"> {
   name: string;

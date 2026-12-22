@@ -8,6 +8,7 @@ import { loadBaselines } from "./baseline.js";
 import { capturePage, type CaptureOptions } from "./capture.js";
 import { installPageHelpers, type PageHelpers } from "./page-helpers.js";
 import { DEFAULT_VIEWPORTS, locate, parseViewport, type Viewport, type WaitFor } from "./page.js";
+import { projectPath } from "./project.js";
 
 /** Changed pixels in the same or a neighbouring cell belong to one region. */
 const CELL = 16;
@@ -186,7 +187,7 @@ async function elementBox(page: Page, selector: string, screenshot: Buffer): Pro
 }
 
 async function saveDiffImage(name: string, viewport: Viewport, diff: Raw, regions: Region[]): Promise<string> {
-  const file = path.resolve(".layout-diff", "diffs", `${name}-${viewport.name}.png`);
+  const file = projectPath(".layout-diff", "diffs", `${name}-${viewport.name}.png`);
   await mkdir(path.dirname(file), { recursive: true });
   const top = Math.max(0, Math.min(...regions.map((region) => region.y)) - IMAGE_MARGIN);
   const bottom = Math.min(
@@ -235,7 +236,8 @@ async function compare(
     pixelmatch(aligned.before.data, aligned.after.data, diff.data, width, height, { threshold });
     const regions = findRegions(diff);
     const heightChange = newImage.height - oldImage.height;
-    if (regions.length === 0 && heightChange === 0 && !aligned.shift) return undefined;
+    const widthChange = newImage.width - oldImage.width;
+    if (regions.length === 0 && !heightChange && !widthChange && !aligned.shift) return undefined;
 
     const left = crop?.x ?? 0;
     const pageRow = (y: number) => aligned.rows[y]! + (crop?.y ?? 0);
@@ -252,6 +254,8 @@ async function compare(
       diffPercent: Number(((changedPixels / (width * height)) * 100).toPrecision(3)),
       changedPixels,
     };
+    // A page only gets wider than the screen when something overflows it.
+    if (widthChange) summary.widthChange = widthChange;
     if (heightChange) summary.heightChange = heightChange;
     if (aligned.shift) {
       const { from, by, gap } = aligned.shift;
@@ -320,7 +324,7 @@ async function planComparisons(options: DiffOptions): Promise<Comparison[]> {
     }
     const loadBefore = async () => {
       try {
-        return { image: await sharp(path.resolve(referenceImage)).png().toBuffer() };
+        return { image: await sharp(projectPath(referenceImage)).png().toBuffer() };
       } catch (error) {
         throw new Error(`cannot read ${referenceImage}: ${error instanceof Error ? error.message : error}`);
       }

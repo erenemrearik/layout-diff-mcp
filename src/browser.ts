@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions } from "playwright";
 
 const IDLE_CLOSE_MS = 60_000;
@@ -11,7 +12,11 @@ async function launch(): Promise<Browser> {
     return await chromium.launch();
   } catch (error) {
     if (error instanceof Error && error.message.includes("Executable doesn't exist")) {
-      throw new Error("Chromium is not installed. Run: npx playwright install chromium");
+      // Every Playwright version needs its own Chromium build, so the latest one may not fit.
+      const { version } = createRequire(import.meta.url)("playwright/package.json") as {
+        version: string;
+      };
+      throw new Error(`Chromium is not installed. Run: npx -y playwright@${version} install chromium`);
     }
     throw error;
   }

@@ -10,6 +10,7 @@ import {
   type CaptureOptions,
 } from "./capture.js";
 import { locate } from "./page.js";
+import { projectPath } from "./project.js";
 
 /** The longest side that the WebP format allows. */
 const MAX_WEBP_SIDE = 16_383;
@@ -45,7 +46,7 @@ export async function captureElement(
       await page.setViewportSize({ width: viewport.width, height: Math.ceil(box.height) + 1 });
     }
     const image = await element.screenshot(screenshotOptions(page, mask));
-    const file = path.resolve(".layout-diff", "captures", fileName(url, selector, viewport.name));
+    const file = projectPath(".layout-diff", "captures", fileName(url, selector, viewport.name));
     await mkdir(path.dirname(file), { recursive: true });
     await sharp(image, { limitInputPixels: false })
       .resize({ width: MAX_WEBP_SIDE, height: MAX_WEBP_SIDE, fit: "inside", withoutEnlargement: true })
