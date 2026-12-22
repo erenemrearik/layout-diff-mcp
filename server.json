@@ -4,7 +4,7 @@
   "title": "Layout Diff",
   "description": "Local MCP server that tells coding agents what is visually broken on a page, in few tokens.",
   "repository": {
-    "url": "https://github.com/erenemrearik/pixelguard-mcp",
+    "url": "https://github.com/erenemrearik/layout-diff-mcp",
     "source": "github"
   },
   "version": "0.1.0",

@@ -14,11 +14,11 @@
     "playwright",
     "ai-agents"
   ],
-  "homepage": "https://github.com/erenemrearik/pixelguard-mcp#readme",
-  "bugs": "https://github.com/erenemrearik/pixelguard-mcp/issues",
+  "homepage": "https://github.com/erenemrearik/layout-diff-mcp#readme",
+  "bugs": "https://github.com/erenemrearik/layout-diff-mcp/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/erenemrearik/pixelguard-mcp.git"
+    "url": "git+https://github.com/erenemrearik/layout-diff-mcp.git"
   },
   "license": "MIT",
   "type": "module",
