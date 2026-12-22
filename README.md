@@ -7,6 +7,10 @@ An agent that edits CSS cannot see the result. This server opens the page in Chr
 compares it with how it looked before, and answers in at most 25 lines of JSON that name the
 elements to fix.
 
+![An agent widens two pricing cards, audit_ui reports that the page is 286px wider than a phone screen, the agent lets the cards wrap, and the next checks are clean.](docs/demo.gif)
+
+*The steps are scripted. The tool results are real, shortened to fit.*
+
 ## Tools
 
 | Tool | What it does |

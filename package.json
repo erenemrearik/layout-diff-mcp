@@ -1,6 +1,7 @@
 {
   "name": "layout-diff-mcp",
   "version": "0.1.0",
+  "mcpName": "io.github.erenemrearik/layout-diff-mcp",
   "description": "Local MCP server that tells coding agents what is visually broken on a page, in few tokens.",
   "keywords": [
     "mcp",

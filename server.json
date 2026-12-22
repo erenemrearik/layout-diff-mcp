@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.erenemrearik/layout-diff-mcp",
+  "title": "Layout Diff",
+  "description": "Local MCP server that tells coding agents what is visually broken on a page, in few tokens.",
+  "repository": {
+    "url": "https://github.com/erenemrearik/pixelguard-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "layout-diff-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "LAYOUT_DIFF_PROJECT_DIR",
+          "description": "Project folder where screenshots are saved, if the client starts servers somewhere else.",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}
