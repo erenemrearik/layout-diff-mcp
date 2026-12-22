@@ -9,9 +9,13 @@ import { auditUi } from "./audit.js";
 import { saveBaseline } from "./baseline.js";
 import { closeBrowser } from "./browser.js";
 import { visualDiff } from "./diff.js";
+import { captureElement } from "./element.js";
 import { DEFAULT_VIEWPORTS, parseViewport } from "./page.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
+
+// With its cache, sharp keeps files open, and Windows then refuses to replace them.
+sharp.cache(false);
 
 const server = new McpServer({ name: "layout-diff-mcp", version });
 
@@ -19,8 +23,11 @@ const url = z
   .string()
   .regex(/^https?:\/\//i, "must be an http(s) URL")
   .describe("Page address, e.g. http://localhost:3000");
+const viewport = z
+  .string()
+  .regex(/^[\w-]+:[1-9]\d{1,3}x[1-9]\d{1,3}$/, "expected name:WIDTHxHEIGHT");
 const viewportList = z
-  .array(z.string().regex(/^[\w-]+:[1-9]\d{1,3}x[1-9]\d{1,3}$/, "expected name:WIDTHxHEIGHT"))
+  .array(viewport)
   .min(1)
   .max(4);
 const viewports = viewportList
@@ -38,6 +45,24 @@ const waitFor = z
   .enum(["networkidle", "load"])
   .default("networkidle")
   .describe("networkidle waits up to 5 s after load for late activity");
+
+const includeImage = z
+  .boolean()
+  .default(false)
+  .describe("Also return the image, which costs tokens");
+
+/** The text, and small versions of the images if they were asked for. */
+async function withImages(
+  { text, images }: { text: string; images: string[] },
+  include: boolean,
+): Promise<CallToolResult["content"]> {
+  const attached = (include ? images : []).map(async (file) => {
+    const small = sharp(file).resize({ width: 1200, height: 1600, fit: "inside", withoutEnlargement: true });
+    const data = (await small.webp({ quality: 85 }).toBuffer()).toString("base64");
+    return { type: "image" as const, data, mimeType: "image/webp" };
+  });
+  return [{ type: "text", text }, ...(await Promise.all(attached))];
+}
 
 async function respond(
   tool: string,
@@ -119,24 +144,45 @@ server.registerTool(
         .describe("Colour difference to ignore, from 0 (none) to 1"),
       selector: z.string().min(1).optional().describe("Compare only this element"),
       mask,
-      includeImage: z.boolean().default(false).describe("Also return the image, which costs tokens"),
+      includeImage,
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   ({ includeImage, ...input }) =>
-    respond("visual_diff", async () => {
-      const { text, images } = await visualDiff({
-        ...input,
-        viewports: input.viewports?.map(parseViewport),
-      });
-      if (!includeImage) return text;
-      const attached = images.map(async (file) => {
-        const small = sharp(file).resize({ width: 1200, height: 1600, fit: "inside", withoutEnlargement: true });
-        const data = (await small.png().toBuffer()).toString("base64");
-        return { type: "image" as const, data, mimeType: "image/png" };
-      });
-      return [{ type: "text", text }, ...(await Promise.all(attached))];
-    }),
+    respond("visual_diff", async () =>
+      withImages(
+        await visualDiff({ ...input, viewports: input.viewports?.map(parseViewport) }),
+        includeImage,
+      ),
+    ),
+);
+
+server.registerTool(
+  "capture_element",
+  {
+    description:
+      "Save a picture of one element, such as a card or the navigation, instead of the whole page. " +
+      "Returns the path of a WebP file and the element's position and size.",
+    inputSchema: {
+      url,
+      selector: z
+        .string()
+        .min(1)
+        .describe("CSS selector, also as reported by audit_ui; the first visible match is used"),
+      viewport: viewport.default("desktop:1440x900").describe("Screen size as name:WIDTHxHEIGHT"),
+      waitFor,
+      mask,
+      includeImage,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  ({ includeImage, ...input }) =>
+    respond("capture_element", async () =>
+      withImages(
+        await captureElement({ ...input, viewport: parseViewport(input.viewport) }),
+        includeImage,
+      ),
+    ),
 );
 
 let stopping = false;

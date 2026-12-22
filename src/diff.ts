@@ -7,7 +7,7 @@ import { align, type Raw } from "./align.js";
 import { loadBaselines } from "./baseline.js";
 import { capturePage, type CaptureOptions } from "./capture.js";
 import { installPageHelpers, type PageHelpers } from "./page-helpers.js";
-import { DEFAULT_VIEWPORTS, parseViewport, type Viewport, type WaitFor } from "./page.js";
+import { DEFAULT_VIEWPORTS, locate, parseViewport, type Viewport, type WaitFor } from "./page.js";
 
 /** Changed pixels in the same or a neighbouring cell belong to one region. */
 const CELL = 16;
@@ -173,7 +173,7 @@ function nameBoxes(boxes: Box[]): string[] {
 }
 
 async function elementBox(page: Page, selector: string, screenshot: Buffer): Promise<Box> {
-  const element = page.locator(selector).first();
+  const element = locate(page, selector).first();
   if ((await element.count()) === 0) throw new Error(`no element matches ${selector} on ${page.url()}`);
   const box = await element.boundingBox();
   const { width, height } = await sharp(screenshot, { limitInputPixels: false }).metadata();

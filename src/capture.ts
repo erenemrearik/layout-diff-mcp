@@ -1,7 +1,7 @@
-import { errors, type Page } from "playwright";
+import { errors, type BrowserContext, type Page } from "playwright";
 import sharp from "sharp";
 import { withContext } from "./browser.js";
-import { openPage, type Viewport, type WaitFor } from "./page.js";
+import { locate, openPage, type Viewport, type WaitFor } from "./page.js";
 
 /** Stops pages that load more content on every scroll. */
 const MAX_SCROLL_STEPS = 30;
@@ -56,12 +56,32 @@ async function loadLazyImages(page: Page): Promise<void> {
   );
 }
 
-function screenshotOptions(page: Page, mask: string[]) {
+/** Fixed conditions, so that two captures of the same page are comparable. */
+export const contextOptions = ({ width, height }: Viewport) =>
+  ({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: "reduce" }) as const;
+
+/** Opens a page with all its images loaded. */
+export async function openForCapture(
+  context: BrowserContext,
+  url: string,
+  waitFor: WaitFor,
+): Promise<Page> {
+  const page = await context.newPage();
+  const response = await openPage(page, url, waitFor);
+  // A picture of an error page would only mislead.
+  if (response && response.status() >= 400) {
+    throw new Error(`${url} answered with status ${response.status()}`);
+  }
+  await loadLazyImages(page);
+  return page;
+}
+
+export function screenshotOptions(page: Page, mask: string[]) {
   return {
     animations: "disabled",
     caret: "hide",
     scale: "css",
-    mask: mask.map((selector) => page.locator(selector)),
+    mask: mask.map((selector) => locate(page, selector)),
   } as const;
 }
 
@@ -120,26 +140,16 @@ export async function capturePage<T>(
   use: (screenshot: Screenshot, page: Page) => Promise<T>,
 ): Promise<T> {
   const { url, viewport, waitFor, mask, method = "full" } = options;
-  const { width, height } = viewport;
-  const result = await withContext(
-    { viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: "reduce" },
-    async (context) => {
-      const page = await context.newPage();
-      const response = await openPage(page, url, waitFor);
-      // Comparing with an error page would only mislead.
-      if (response && response.status() >= 400) {
-        throw new Error(`${url} answered with status ${response.status()}`);
-      }
-      await loadLazyImages(page);
-      const image =
-        method === "tiles"
-          ? await captureTiles(page, viewport, mask)
-          : await captureFull(page, mask);
-      if (!image) return undefined;
-      const browser = `chromium ${context.browser()?.version() ?? "unknown"}`;
-      return { value: await use({ image, browser, method }, page) };
-    },
-  );
+  const result = await withContext(contextOptions(viewport), async (context) => {
+    const page = await openForCapture(context, url, waitFor);
+    const image =
+      method === "tiles"
+        ? await captureTiles(page, viewport, mask)
+        : await captureFull(page, mask);
+    if (!image) return undefined;
+    const browser = `chromium ${context.browser()?.version() ?? "unknown"}`;
+    return { value: await use({ image, browser, method }, page) };
+  });
   // The failed attempt leaves the page unresponsive, so the tiles need a new one.
   return result ? result.value : capturePage({ ...options, method: "tiles" }, use);
 }

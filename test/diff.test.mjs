@@ -192,7 +192,7 @@ describe("visual_diff", { concurrency: 4 }, () => {
     const { content } = await diff({ ...options, includeImage: true });
     assert.deepEqual(content.map(({ type }) => type), ["text", "image"]);
     const { format } = await sharp(Buffer.from(content[1].data, "base64")).metadata();
-    assert.equal(format, "png");
+    assert.equal(format, "webp");
   });
 
   test("explains wrong or missing input", async () => {
