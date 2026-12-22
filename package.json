@@ -2,6 +2,24 @@
   "name": "layout-diff-mcp",
   "version": "0.1.0",
   "description": "Local MCP server that tells coding agents what is visually broken on a page, in few tokens.",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "visual-regression",
+    "screenshot",
+    "layout",
+    "accessibility",
+    "playwright",
+    "ai-agents"
+  ],
+  "homepage": "https://github.com/erenemrearik/pixelguard-mcp#readme",
+  "bugs": "https://github.com/erenemrearik/pixelguard-mcp/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/erenemrearik/pixelguard-mcp.git"
+  },
+  "license": "MIT",
   "type": "module",
   "bin": {
     "layout-diff-mcp": "dist/index.js"
@@ -15,7 +33,8 @@
   "scripts": {
     "build": "tsc",
     "test": "node --test \"test/*.test.mjs\"",
-    "check": "npm run build && npm test"
+    "check": "npm run build && npm test",
+    "prepublishOnly": "npm run check"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
